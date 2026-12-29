@@ -46,6 +46,7 @@ export type {
   MessageDeliveryStatus,
   MessageSearchParams,
   MessageSearchPageResponse,
+  ForwardMessageRequest,
   HideScope,
   HideConversationsRequest,
 } from './api/conversations-api';

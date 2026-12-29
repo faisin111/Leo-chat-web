@@ -35,6 +35,7 @@ import {
   PhoneIncoming,
   PhoneOutgoing,
   RefreshCw,
+  Forward,
 } from 'lucide-react';
 import { Input } from '@/shared/ui/input';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -271,6 +272,9 @@ export const ConversationPage = () => {
   const [searchSenderFilter, setSearchSenderFilter] = useState<string>('ALL');
   const [searchDateRange, setSearchDateRange] = useState<'ALL' | '24H' | '7D' | '30D'>('ALL');
   const [deliveryModalMessageId, setDeliveryModalMessageId] = useState<string | null>(null);
+  const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
+  const [forwardDestinationIds, setForwardDestinationIds] = useState<string[]>([]);
+  const [isForwarding, setIsForwarding] = useState(false);
   const [retryingClientId, setRetryingClientId] = useState<string | null>(null);
   const deliveredIdsRef = useRef<Set<string>>(new Set());
   const failedPayloadsRef = useRef<Map<string, SendMessageRequest>>(new Map());
@@ -1408,6 +1412,30 @@ export const ConversationPage = () => {
     });
   };
 
+  const handleForward = async () => {
+    if (!forwardingMessage || forwardDestinationIds.length === 0) return;
+
+    setIsForwarding(true);
+    try {
+      await conversationsApi.forwardMessage(forwardingMessage.id, {
+        destinationConversationIds: forwardDestinationIds,
+        clientMessageId: `forward-${crypto.randomUUID()}`,
+      });
+      toast.success(
+        `Message forwarded to ${forwardDestinationIds.length} conversation${
+          forwardDestinationIds.length === 1 ? '' : 's'
+        }`,
+      );
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      setForwardingMessage(null);
+      setForwardDestinationIds([]);
+    } catch (error) {
+      showApiError(error, 'Unable to forward message');
+    } finally {
+      setIsForwarding(false);
+    }
+  };
+
   return (
     <div
       className="flex-1 flex h-full bg-background relative overflow-hidden"
@@ -2021,6 +2049,18 @@ export const ConversationPage = () => {
                               <CornerUpLeft className="w-3.5 h-3.5" />
                             </button>
 
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setForwardingMessage(msg);
+                                setForwardDestinationIds([]);
+                              }}
+                              className="p-1 text-slate-400 hover:text-primary transition-colors cursor-pointer"
+                              title="Forward message"
+                            >
+                              <Forward className="w-3.5 h-3.5" />
+                            </button>
+
                             {/* Edit button (own text/caption messages, not CALL entries) */}
                             {isOwn && msg.type !== 'CALL' && (
                               <button
@@ -2572,6 +2612,116 @@ export const ConversationPage = () => {
         messageId={deliveryModalMessageId}
         onClose={() => setDeliveryModalMessageId(null)}
       />
+
+      {forwardingMessage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forward-message-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            className="fixed inset-0 cursor-default border-none bg-transparent"
+            onClick={() => {
+              if (!isForwarding) {
+                setForwardingMessage(null);
+                setForwardDestinationIds([]);
+              }
+            }}
+            aria-label="Close forward message dialog"
+          />
+          <div className="relative z-10 flex max-h-[80vh] w-full max-w-md flex-col rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h2 id="forward-message-title" className="text-base font-semibold text-foreground">
+                  Forward message
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Choose one or more conversations.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setForwardingMessage(null);
+                  setForwardDestinationIds([]);
+                }}
+                disabled={isForwarding}
+                className="rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-3">
+              {(conversationsData?.pages.flatMap((page) => page.items) || [])
+                .filter((item) => item.id !== conversationId)
+                .map((item) => {
+                  const selected = forwardDestinationIds.includes(item.id);
+                  const label =
+                    item.title || item.targetDisplayName || item.targetUsername || 'Conversation';
+                  return (
+                    <label
+                      key={item.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-3 hover:bg-muted"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() =>
+                          setForwardDestinationIds((current) =>
+                            selected
+                              ? current.filter((id) => id !== item.id)
+                              : [...current, item.id],
+                          )
+                        }
+                        className="h-4 w-4 accent-[hsl(var(--primary))]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                        {label}
+                      </span>
+                      <span className="text-[10px] uppercase text-muted-foreground">
+                        {item.type === 'GROUP' ? 'Group' : 'Chat'}
+                      </span>
+                    </label>
+                  );
+                })}
+              {(conversationsData?.pages.flatMap((page) => page.items) || []).filter(
+                (item) => item.id !== conversationId,
+              ).length === 0 && (
+                <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+                  No other conversations available.
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setForwardingMessage(null);
+                  setForwardDestinationIds([]);
+                }}
+                disabled={isForwarding}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleForward}
+                disabled={isForwarding || forwardDestinationIds.length === 0}
+              >
+                {isForwarding && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Forward
+                {forwardDestinationIds.length > 0 ? ` (${forwardDestinationIds.length})` : ''}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Image Preview Lightbox Modal */}
       {previewImageUrl && (

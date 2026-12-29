@@ -155,6 +155,11 @@ export type MessageSearchPageResponse = {
   hasMore: boolean;
 };
 
+export type ForwardMessageRequest = {
+  destinationConversationIds: string[];
+  clientMessageId: string;
+};
+
 export const conversationsApi = {
   getConversations: async (
     cursor?: string | null,
@@ -303,6 +308,11 @@ export const conversationsApi = {
       `/conversations/${conversationId}/messages/retry`,
       data,
     );
+    return response.data;
+  },
+
+  forwardMessage: async (messageId: string, data: ForwardMessageRequest): Promise<Message[]> => {
+    const response = await http.post<Message[]>(`/messages/${messageId}/forward`, data);
     return response.data;
   },
 

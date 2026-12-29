@@ -487,6 +487,20 @@ export const ProfilePage = () => {
                   Change
                 </Link>
               </div>
+              <div className="flex justify-between items-center pt-3 border-t border-border/60">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Privacy controls</p>
+                  <p className="text-xs text-muted-foreground">
+                    Last seen, online, calls & receipts
+                  </p>
+                </div>
+                <Link
+                  to="/app/settings/privacy"
+                  className="text-xs text-primary font-medium hover:underline"
+                >
+                  Configure
+                </Link>
+              </div>
             </div>
           </div>
 

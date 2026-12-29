@@ -10,12 +10,21 @@ import {
   AlertCircle,
   Copy,
   Check,
+  Ban,
+  UserCheck,
+  Loader2,
 } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Avatar } from '@/shared/ui/avatar';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useUserById, usePresence } from '@/features/users';
+import {
+  useUserById,
+  usePresence,
+  useBlockedUsers,
+  useBlockUser,
+  useUnblockUser,
+} from '@/features/users';
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -34,6 +43,10 @@ export const UserProfileModal = ({
 }: UserProfileModalProps) => {
   const { data: user, isLoading } = useUserById(isOpen ? userId : null);
   const { isOnline, getLastSeenText } = usePresence([userId]);
+  const { data: blockedIds = [] } = useBlockedUsers();
+  const blockUser = useBlockUser();
+  const unblockUser = useUnblockUser();
+  const isBlocked = Boolean(userId && blockedIds.includes(userId));
   const [copiedId, setCopiedId] = useState(false);
 
   const handleCopyId = () => {
@@ -238,9 +251,33 @@ export const UserProfileModal = ({
                     </div>
                   )}
 
-                  {/* Footer button */}
-                  <div className="pt-2">
-                    <Button onClick={onClose} variant="outline" className="w-full rounded-xl">
+                  {/* Footer buttons */}
+                  <div className="pt-2 flex items-center gap-2">
+                    {userId && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={blockUser.isPending || unblockUser.isPending}
+                        onClick={() =>
+                          isBlocked ? unblockUser.mutate(userId) : blockUser.mutate(userId)
+                        }
+                        className={`flex-1 rounded-xl ${
+                          isBlocked
+                            ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                            : 'text-amber-600 dark:text-amber-400 border-amber-500/30'
+                        }`}
+                      >
+                        {blockUser.isPending || unblockUser.isPending ? (
+                          <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                        ) : isBlocked ? (
+                          <UserCheck className="w-4 h-4 mr-1.5" />
+                        ) : (
+                          <Ban className="w-4 h-4 mr-1.5" />
+                        )}
+                        {isBlocked ? 'Unblock' : 'Block'}
+                      </Button>
+                    )}
+                    <Button onClick={onClose} variant="outline" className="flex-1 rounded-xl">
                       Close
                     </Button>
                   </div>

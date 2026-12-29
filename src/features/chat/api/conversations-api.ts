@@ -126,6 +126,35 @@ export type MessagesResponse = {
   nextCursor: string | null;
 };
 
+export type DeliveryState = 'SENT' | 'DELIVERED' | 'READ';
+
+export type MessageDeliveryStatus = {
+  messageId: string;
+  userId: string;
+  state: DeliveryState;
+  sentAt: string;
+  deliveredAt: string | null;
+  readAt: string | null;
+};
+
+export type MessageSearchParams = {
+  q?: string;
+  type?: string;
+  senderId?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  size?: number;
+};
+
+export type MessageSearchPageResponse = {
+  items: Message[];
+  page: number;
+  size: number;
+  total: number;
+  hasMore: boolean;
+};
+
 export const conversationsApi = {
   getConversations: async (
     cursor?: string | null,
@@ -255,6 +284,58 @@ export const conversationsApi = {
   sendMessage: async (conversationId: string, data: SendMessageRequest): Promise<Message> => {
     const response = await http.post(`/conversations/${conversationId}/messages`, data);
     return response.data;
+  },
+
+  syncMessages: async (
+    conversationId: string,
+    afterSeq: number = 0,
+    limit: number = 100,
+  ): Promise<MessagesResponse> => {
+    const response = await http.get<MessagesResponse>(
+      `/conversations/${conversationId}/messages/sync`,
+      { params: { afterSeq, limit } },
+    );
+    return response.data;
+  },
+
+  retryMessage: async (conversationId: string, data: SendMessageRequest): Promise<Message> => {
+    const response = await http.post<Message>(
+      `/conversations/${conversationId}/messages/retry`,
+      data,
+    );
+    return response.data;
+  },
+
+  searchMessages: async (
+    conversationId: string,
+    params: MessageSearchParams = {},
+  ): Promise<MessageSearchPageResponse> => {
+    const query: Record<string, string | number> = {
+      page: params.page ?? 0,
+      size: params.size ?? 30,
+    };
+    if (params.q && params.q.trim()) query.q = params.q.trim();
+    if (params.type && params.type !== 'ALL') query.type = params.type;
+    if (params.senderId && params.senderId !== 'ALL') query.senderId = params.senderId;
+    if (params.from) query.from = params.from;
+    if (params.to) query.to = params.to;
+
+    const response = await http.get<MessageSearchPageResponse>(
+      `/conversations/${conversationId}/messages/search`,
+      { params: query },
+    );
+    return response.data;
+  },
+
+  markMessageDelivered: async (messageId: string): Promise<void> => {
+    await http.post(`/messages/${messageId}/delivered`);
+  },
+
+  getMessageDeliveryStatus: async (messageId: string): Promise<MessageDeliveryStatus[]> => {
+    const response = await http.get<MessageDeliveryStatus[]>(
+      `/messages/${messageId}/delivery-status`,
+    );
+    return Array.isArray(response.data) ? response.data : [];
   },
 
   markConversationRead: async (conversationId: string, upToSeq: number): Promise<void> => {

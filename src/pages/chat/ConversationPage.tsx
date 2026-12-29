@@ -34,6 +34,7 @@ import {
   EyeOff,
   PhoneIncoming,
   PhoneOutgoing,
+  RefreshCw,
 } from 'lucide-react';
 import { Input } from '@/shared/ui/input';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -42,8 +43,10 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import type { KeyboardEvent, DragEvent, ChangeEvent, ClipboardEvent } from 'react';
 import {
+  conversationsApi,
   useSendMessage,
   useMessages,
+  useSearchMessages,
   useDeleteMessage,
   useEditMessage,
   useMessageReactions,
@@ -56,7 +59,13 @@ import {
   useHideConversation,
   useTypingStore,
 } from '@/features/chat';
-import type { Message, MessageType, MessageReaction, MessageReactionUser } from '@/features/chat';
+import type {
+  Message,
+  MessageType,
+  MessageReaction,
+  MessageReactionUser,
+  SendMessageRequest,
+} from '@/features/chat';
 import { useSession } from '@/features/auth';
 import { format } from 'date-fns';
 import { AddMembersModal } from './components/AddMembersModal';
@@ -64,13 +73,15 @@ import { EditGroupModal } from './components/EditGroupModal';
 import { AttachmentModal, formatFileSize } from './components/AttachmentModal';
 import type { AttachmentData } from './components/AttachmentModal';
 import { UserProfileSidebar } from './components/UserProfileSidebar';
+import { MessageDeliveryModal } from './components/MessageDeliveryModal';
 import { VoiceMessagePlayer } from './components/VoiceMessagePlayer';
 import { VoiceRecorderBar } from './components/VoiceRecorderBar';
 import { mediaApi, useMediaDownloadUrl } from '@/features/media';
 import { AiRotatingIcon, useAiChat } from '@/features/ai';
 import { showApiError, formatApiError } from '@/shared/api/api-error';
-import { useUserById, useSearchUsers, usePresence } from '@/features/users';
+import { useUserById, useSearchUsers, usePresence, usePrivacySettings } from '@/features/users';
 import { wsService } from '@/shared/api/websocket';
+import { useRealtimeStatus } from '@/shared/api/use-realtime-status';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useCallStore } from '@/features/calls';
@@ -256,6 +267,13 @@ export const ConversationPage = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [messageSearchQuery, setMessageSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [searchTypeFilter, setSearchTypeFilter] = useState<string>('ALL');
+  const [searchSenderFilter, setSearchSenderFilter] = useState<string>('ALL');
+  const [searchDateRange, setSearchDateRange] = useState<'ALL' | '24H' | '7D' | '30D'>('ALL');
+  const [deliveryModalMessageId, setDeliveryModalMessageId] = useState<string | null>(null);
+  const [retryingClientId, setRetryingClientId] = useState<string | null>(null);
+  const deliveredIdsRef = useRef<Set<string>>(new Set());
+  const failedPayloadsRef = useRef<Map<string, SendMessageRequest>>(new Map());
 
   // Reply and Edit state
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
@@ -299,8 +317,46 @@ export const ConversationPage = () => {
     hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
-  } = useMessages(conversationId || '', debouncedSearchQuery);
+  } = useMessages(conversationId || '');
 
+  const searchTimeBounds = useMemo(() => {
+    if (searchDateRange === 'ALL') return { from: undefined, to: undefined };
+    const now = Date.now();
+    const hours = searchDateRange === '24H' ? 24 : searchDateRange === '7D' ? 24 * 7 : 24 * 30;
+    return {
+      from: new Date(now - hours * 60 * 60 * 1000).toISOString(),
+      to: new Date(now + 60_000).toISOString(),
+    };
+  }, [searchDateRange]);
+
+  const isAdvancedSearchActive = Boolean(
+    isSearchOpen &&
+    (debouncedSearchQuery.trim() ||
+      searchTypeFilter !== 'ALL' ||
+      searchSenderFilter !== 'ALL' ||
+      searchDateRange !== 'ALL'),
+  );
+
+  const {
+    data: searchMessagesData,
+    isLoading: isSearchLoading,
+    hasNextPage: hasMoreSearch,
+    fetchNextPage: fetchMoreSearch,
+    isFetchingNextPage: isFetchingMoreSearch,
+  } = useSearchMessages(
+    conversationId || '',
+    {
+      q: debouncedSearchQuery,
+      type: searchTypeFilter,
+      senderId: searchSenderFilter,
+      from: searchTimeBounds.from,
+      to: searchTimeBounds.to,
+    },
+    isAdvancedSearchActive,
+  );
+
+  const isRealtimeConnected = useRealtimeStatus();
+  const { data: privacySettings } = usePrivacySettings();
   const currentUser = useSession((s) => s.user);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -336,6 +392,12 @@ export const ConversationPage = () => {
     setEditingMessageId(null);
     setIsSearchOpen(false);
     setMessageSearchQuery('');
+    setSearchTypeFilter('ALL');
+    setSearchSenderFilter('ALL');
+    setSearchDateRange('ALL');
+    setDeliveryModalMessageId(null);
+    deliveredIdsRef.current.clear();
+    failedPayloadsRef.current.clear();
     setIsAttachmentMenuOpen(false);
     setPendingAttachmentFile(null);
     setIsWindowDragOver(false);
@@ -431,6 +493,17 @@ export const ConversationPage = () => {
           }
           return [normalizedMsg, ...prev];
         });
+
+        // Acknowledge receipt for incoming messages from other users
+        if (
+          normalizedMsg.senderId &&
+          normalizedMsg.senderId !== currentUser?.id &&
+          normalizedMsg.id &&
+          !deliveredIdsRef.current.has(normalizedMsg.id)
+        ) {
+          deliveredIdsRef.current.add(normalizedMsg.id);
+          conversationsApi.markMessageDelivered(normalizedMsg.id).catch(() => {});
+        }
       }
 
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
@@ -556,6 +629,13 @@ export const ConversationPage = () => {
       return timeB - timeA;
     });
   }, [allMessagesMap]);
+
+  const searchedMessages = useMemo(
+    () => searchMessagesData?.pages.flatMap((p) => p.items) ?? [],
+    [searchMessagesData],
+  );
+  const searchTotal = searchMessagesData?.pages[0]?.total ?? searchedMessages.length;
+  const displayedMessages = isAdvancedSearchActive ? searchedMessages : allMessages;
 
   // Derive other user's ID for 1-on-1 direct conversation
   const directKeyUserId = useMemo(() => {
@@ -708,12 +788,70 @@ export const ConversationPage = () => {
     });
 
     if (!sentViaWs) {
-      sendMessage.mutate({
+      const payload: SendMessageRequest = {
+        conversationId,
         content: trimmed,
         type: 'TEXT',
         clientMessageId: optimisticId,
         replyToId: replyId,
+      };
+      sendMessage.mutate(payload, {
+        onError: () => {
+          failedPayloadsRef.current.set(optimisticId, payload);
+          setLiveMessages((prev) =>
+            prev.map((m) =>
+              m.id === optimisticId || m.clientMessageId === optimisticId
+                ? { ...m, status: 'failed' }
+                : m,
+            ),
+          );
+        },
       });
+    }
+  };
+
+  const handleRetryFailedMessage = async (msg: Message) => {
+    if (!conversationId) return;
+    const key = msg.clientMessageId || msg.id;
+    const payload: SendMessageRequest = failedPayloadsRef.current.get(key) ?? {
+      conversationId,
+      clientMessageId: key,
+      type: msg.type,
+      content: msg.content ?? null,
+      replyToId: msg.replyToId ?? null,
+      storageKey: msg.attachments?.[0]?.storageKey ?? null,
+      fileName: msg.attachments?.[0]?.fileName ?? null,
+      mimeType: msg.attachments?.[0]?.mimeType ?? null,
+      sizeBytes: msg.attachments?.[0]?.sizeBytes ?? null,
+    };
+
+    setRetryingClientId(key);
+    setLiveMessages((prev) =>
+      prev.map((m) =>
+        m.id === msg.id || m.clientMessageId === key ? { ...m, status: 'sending' } : m,
+      ),
+    );
+
+    try {
+      const saved = await conversationsApi.retryMessage(conversationId, payload);
+      failedPayloadsRef.current.delete(key);
+      setLiveMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id || m.clientMessageId === key ? { ...saved, status: 'sent' } : m,
+        ),
+      );
+      queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    } catch (err) {
+      failedPayloadsRef.current.set(key, payload);
+      setLiveMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id || m.clientMessageId === key ? { ...m, status: 'failed' } : m,
+        ),
+      );
+      showApiError(err, 'Retry failed');
+    } finally {
+      setRetryingClientId(null);
     }
   };
 
@@ -1158,19 +1296,82 @@ export const ConversationPage = () => {
   }, [allMessages]);
 
   const lastReportedReadSeq = useRef<number>(0);
+  const prevConnectedRef = useRef<boolean>(isRealtimeConnected);
+
+  // Sync missed messages after reconnecting from offline state
+  useEffect(() => {
+    const syncMissedMessages = async () => {
+      if (!conversationId || latestSeq <= 0) return;
+      try {
+        const res = await conversationsApi.syncMessages(conversationId, latestSeq, 100);
+        if (res.items && res.items.length > 0) {
+          setLiveMessages((prev) => {
+            const existingIds = new Set(prev.map((m) => m.id));
+            const fresh = res.items.filter((m) => !existingIds.has(m.id));
+            return fresh.length > 0 ? [...fresh.reverse(), ...prev] : prev;
+          });
+          res.items.forEach((m) => {
+            if (
+              m.senderId &&
+              m.senderId !== currentUser?.id &&
+              m.id &&
+              !deliveredIdsRef.current.has(m.id)
+            ) {
+              deliveredIdsRef.current.add(m.id);
+              conversationsApi.markMessageDelivered(m.id).catch(() => {});
+            }
+          });
+          queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        }
+      } catch {
+        // Silent fallback: normal query refetch will catch up
+      }
+    };
+
+    if (!prevConnectedRef.current && isRealtimeConnected) {
+      syncMissedMessages();
+    }
+    prevConnectedRef.current = isRealtimeConnected;
+
+    const handleOnline = () => {
+      syncMissedMessages();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [conversationId, isRealtimeConnected, latestSeq, currentUser?.id, queryClient]);
+
+  // Acknowledge delivery for loaded incoming messages from other users
+  useEffect(() => {
+    const incomingToMark = historicalMessages
+      .slice(0, 15)
+      .filter(
+        (m) =>
+          m.senderId &&
+          m.senderId !== currentUser?.id &&
+          m.id &&
+          !m.deleted &&
+          !deliveredIdsRef.current.has(m.id),
+      );
+    incomingToMark.forEach((m) => {
+      deliveredIdsRef.current.add(m.id);
+      conversationsApi.markMessageDelivered(m.id).catch(() => {});
+    });
+  }, [historicalMessages, currentUser?.id]);
 
   useEffect(() => {
     if (
       conversationId &&
       latestSeq > 0 &&
       latestSeq < 1000000000 &&
-      latestSeq > lastReportedReadSeq.current
+      latestSeq > lastReportedReadSeq.current &&
+      privacySettings?.readReceiptsEnabled !== false
     ) {
       lastReportedReadSeq.current = latestSeq;
       wsService.sendChatRead(conversationId, latestSeq);
       queryClient.invalidateQueries({ queryKey: ['unreadCount'] });
     }
-  }, [conversationId, latestSeq, queryClient]);
+  }, [conversationId, latestSeq, privacySettings?.readReceiptsEnabled, queryClient]);
 
   const handleTyping = (val: string) => {
     setContent(val);
@@ -1521,42 +1722,109 @@ export const ConversationPage = () => {
 
         {/* In-Chat Message Search Bar */}
         {isSearchOpen && (
-          <div className="px-4 py-2.5 bg-muted/50 border-b border-border flex items-center gap-2.5 animate-in slide-in-from-top-2 duration-150 shrink-0">
-            <Search className="w-4 h-4 text-muted-foreground shrink-0" />
-            <Input
-              value={messageSearchQuery}
-              onChange={(e) => setMessageSearchQuery(e.target.value)}
-              placeholder="Search in conversation..."
-              className="h-9 bg-card border-border/80 text-xs rounded-xl flex-1 text-foreground"
-            />
-            {messageSearchQuery && (
+          <div className="px-4 py-3 bg-muted/50 border-b border-border space-y-2.5 animate-in slide-in-from-top-2 duration-150 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <Search className="w-4 h-4 text-muted-foreground shrink-0" />
+              <Input
+                value={messageSearchQuery}
+                onChange={(e) => setMessageSearchQuery(e.target.value)}
+                placeholder="Search by text in conversation..."
+                className="h-9 bg-card border-border/80 text-xs rounded-xl flex-1 text-foreground"
+              />
+              {messageSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setMessageSearchQuery('')}
+                  className="text-muted-foreground hover:text-foreground p-1 cursor-pointer"
+                  title="Clear query"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setMessageSearchQuery('')}
-                className="text-muted-foreground hover:text-foreground p-1 cursor-pointer"
-                title="Clear query"
+                onClick={() => {
+                  setIsSearchOpen(false);
+                  setMessageSearchQuery('');
+                  setSearchTypeFilter('ALL');
+                  setSearchSenderFilter('ALL');
+                  setSearchDateRange('ALL');
+                }}
+                className="text-xs font-semibold text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg cursor-pointer transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
+                Close
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setIsSearchOpen(false);
-                setMessageSearchQuery('');
-              }}
-              className="text-xs font-semibold text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg cursor-pointer transition-colors"
-            >
-              Close
-            </button>
+            </div>
+
+            {/* Structured Search Filters: Type, Date Range, Sender */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
+                {(
+                  [
+                    { id: 'ALL', label: 'All' },
+                    { id: 'TEXT', label: 'Text' },
+                    { id: 'IMAGE', label: 'Images' },
+                    { id: 'FILE', label: 'Files' },
+                    { id: 'VOICE', label: 'Voice' },
+                    { id: 'CALL', label: 'Calls' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setSearchTypeFilter(chip.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer border ${
+                      searchTypeFilter === chip.id
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-card text-muted-foreground border-border hover:text-foreground'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                aria-label="Search date range"
+                value={searchDateRange}
+                onChange={(e) => setSearchDateRange(e.target.value as 'ALL' | '24H' | '7D' | '30D')}
+                className="h-7 rounded-lg border border-border bg-card px-2 text-[11px] text-foreground cursor-pointer"
+              >
+                <option value="ALL">Any time</option>
+                <option value="24H">Last 24h</option>
+                <option value="7D">Last 7 days</option>
+                <option value="30D">Last 30 days</option>
+              </select>
+
+              <select
+                aria-label="Search sender"
+                value={searchSenderFilter}
+                onChange={(e) => setSearchSenderFilter(e.target.value)}
+                className="h-7 rounded-lg border border-border bg-card px-2 text-[11px] text-foreground cursor-pointer"
+              >
+                <option value="ALL">Any sender</option>
+                {currentUser?.id && <option value={currentUser.id}>You</option>}
+                {otherUserId && <option value={otherUserId}>{headerName}</option>}
+              </select>
+
+              {isAdvancedSearchActive && (
+                <span className="ml-auto text-[11px] font-medium text-muted-foreground">
+                  {isSearchLoading
+                    ? 'Searching…'
+                    : `${searchTotal} match${searchTotal === 1 ? '' : 'es'}`}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
         {/* Messages List */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-6 flex flex-col-reverse gap-4 sm:gap-6 pb-4">
-          {isLoading && allMessages.length === 0 ? (
+          {(
+            isAdvancedSearchActive ? isSearchLoading : isLoading && displayedMessages.length === 0
+          ) ? (
             <ChatMessagesSkeleton />
-          ) : isMessagesError && allMessages.length === 0 ? (
+          ) : !isAdvancedSearchActive && isMessagesError && displayedMessages.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
               <div className="w-12 h-12 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center mb-3 border border-destructive/20">
                 <AlertCircle className="w-5 h-5" />
@@ -1583,20 +1851,20 @@ export const ConversationPage = () => {
                 )}
               </Button>
             </div>
-          ) : allMessages.length === 0 ? (
+          ) : displayedMessages.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground py-12">
               <p className="text-sm font-semibold text-foreground">
-                {debouncedSearchQuery ? 'No matching messages found.' : 'No messages yet.'}
+                {isAdvancedSearchActive ? 'No matching messages found.' : 'No messages yet.'}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {debouncedSearchQuery
-                  ? 'Try searching with different keywords.'
+                {isAdvancedSearchActive
+                  ? 'Try adjusting your search keywords or filters.'
                   : 'Send a message to start the conversation!'}
               </p>
             </div>
           ) : (
             <>
-              {allMessages.map((msg) => {
+              {displayedMessages.map((msg) => {
                 const isAi = !!msg.aiGenerated;
                 const isOwn = !isAi && msg.senderId === currentUser?.id;
                 const isDeleted = !isAi && (!!msg.deleted || msg.deletedAt != null);
@@ -1911,28 +2179,43 @@ export const ConversationPage = () => {
                             msg.content || ''
                           )}
 
-                          {/* Own Read Status Icon */}
+                          {/* Own Read & Delivery Status Icon */}
                           {isOwn && !isDeleted && (
-                            <span
-                              className="inline-flex items-center ml-2 float-right mt-1 opacity-80"
-                              title={
-                                msg.status === 'sending'
-                                  ? 'Sending...'
-                                  : msg.status === 'failed'
-                                    ? 'Failed to send'
-                                    : isRead
-                                      ? 'Read'
-                                      : 'Delivered'
-                              }
-                            >
+                            <span className="inline-flex items-center gap-1 ml-2 float-right mt-1 opacity-85">
                               {msg.status === 'sending' ? (
-                                <Clock className="w-3 h-3 text-white/70 animate-pulse" />
+                                <Clock
+                                  className="w-3 h-3 text-white/70 animate-pulse"
+                                  aria-label="Sending"
+                                />
                               ) : msg.status === 'failed' ? (
-                                <AlertCircle className="w-3 h-3 text-red-300" />
-                              ) : isRead ? (
-                                <CheckCheck className="w-3 h-3 text-white" />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetryFailedMessage(msg)}
+                                  disabled={retryingClientId === (msg.clientMessageId || msg.id)}
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-100 bg-red-500/40 hover:bg-red-500/60 px-1.5 py-0.5 rounded-md cursor-pointer"
+                                  title="Retry sending message"
+                                >
+                                  <RefreshCw className="w-2.5 h-2.5" />
+                                  Retry
+                                </button>
                               ) : (
-                                <Check className="w-3 h-3 text-white/70" />
+                                <button
+                                  type="button"
+                                  onClick={() => setDeliveryModalMessageId(msg.id)}
+                                  className="inline-flex items-center hover:opacity-100 cursor-pointer"
+                                  title={
+                                    isRead
+                                      ? 'Read — click for delivery receipts'
+                                      : 'Sent/Delivered — click for delivery receipts'
+                                  }
+                                  aria-label="View delivery status"
+                                >
+                                  {isRead ? (
+                                    <CheckCheck className="w-3 h-3 text-white" />
+                                  ) : (
+                                    <Check className="w-3 h-3 text-white/75" />
+                                  )}
+                                </button>
                               )}
                             </span>
                           )}
@@ -1982,19 +2265,33 @@ export const ConversationPage = () => {
                 );
               })}
 
-              {hasNextPage && (
-                <div className="text-center pt-4">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => fetchNextPage()}
-                    disabled={isFetchingNextPage}
-                    className="text-xs text-primary"
-                  >
-                    {isFetchingNextPage ? 'Loading older...' : 'Load older messages'}
-                  </Button>
-                </div>
-              )}
+              {isAdvancedSearchActive
+                ? hasMoreSearch && (
+                    <div className="text-center pt-4">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => fetchMoreSearch()}
+                        disabled={isFetchingMoreSearch}
+                        className="text-xs text-primary"
+                      >
+                        {isFetchingMoreSearch ? 'Loading more matches...' : 'Load more matches'}
+                      </Button>
+                    </div>
+                  )
+                : hasNextPage && (
+                    <div className="text-center pt-4">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => fetchNextPage()}
+                        disabled={isFetchingNextPage}
+                        className="text-xs text-primary"
+                      >
+                        {isFetchingNextPage ? 'Loading older...' : 'Load older messages'}
+                      </Button>
+                    </div>
+                  )}
             </>
           )}
         </div>
@@ -2270,6 +2567,11 @@ export const ConversationPage = () => {
           </div>
         </>
       )}
+
+      <MessageDeliveryModal
+        messageId={deliveryModalMessageId}
+        onClose={() => setDeliveryModalMessageId(null)}
+      />
 
       {/* Image Preview Lightbox Modal */}
       {previewImageUrl && (

@@ -29,6 +29,7 @@ import { QrCodePage, ConnectPage } from '../../pages/qr';
 import { NotificationsPage } from '../../pages/notifications';
 import { ProfilePage } from '../../pages/settings/ProfilePage';
 import { SecurityPage } from '../../pages/settings/SecurityPage';
+import { PrivacyPage } from '../../pages/settings/PrivacyPage';
 import { SessionsPage } from '../../pages/settings/SessionsPage';
 import { BlockedUsersPage } from '../../pages/settings/BlockedUsersPage';
 import { AppearancePage } from '../../pages/settings/AppearancePage';
@@ -117,6 +118,7 @@ export const router = createBrowserRouter([
                       { index: true, element: <Navigate to="profile" replace /> },
                       { path: 'profile', element: <ProfilePage /> },
                       { path: 'security', element: <SecurityPage /> },
+                      { path: 'privacy', element: <PrivacyPage /> },
                       { path: 'sessions', element: <SessionsPage /> },
                       { path: 'blocked', element: <BlockedUsersPage /> },
                       { path: 'appearance', element: <AppearancePage /> },

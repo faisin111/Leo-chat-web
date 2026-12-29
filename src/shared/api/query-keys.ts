@@ -5,6 +5,7 @@ export const qk = {
     detail: (id: string) => ['users', id] as const,
     sessions: ['users', 'me', 'sessions'] as const,
     blocks: ['users', 'me', 'blocks'] as const,
+    privacy: ['users', 'me', 'privacy'] as const,
     presence: (ids: string[]) => ['users', 'presence', [...ids].sort()] as const,
   },
   conversations: {

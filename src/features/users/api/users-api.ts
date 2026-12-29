@@ -62,6 +62,23 @@ export type PresenceItem = {
   lastSeenAt?: string;
 };
 
+export type PrivacyVisibility = 'EVERYONE' | 'CONTACTS' | 'NOBODY';
+
+export type PrivacySettings = {
+  lastSeenVisibility: PrivacyVisibility;
+  onlineStatusVisibility: PrivacyVisibility;
+  readReceiptsEnabled: boolean;
+  callPermission: PrivacyVisibility;
+  updatedAt?: string | null;
+};
+
+export type UpdatePrivacySettingsRequest = Partial<
+  Pick<
+    PrivacySettings,
+    'lastSeenVisibility' | 'onlineStatusVisibility' | 'readReceiptsEnabled' | 'callPermission'
+  >
+>;
+
 export const usersApi = {
   getMe: async (): Promise<UserProfile> => {
     const response = await http.get('/users/me');
@@ -131,5 +148,30 @@ export const usersApi = {
 
   revokeSession: async (sessionId: string): Promise<void> => {
     await http.delete(`/users/me/sessions/${sessionId}`);
+  },
+
+  getPrivacySettings: async (): Promise<PrivacySettings> => {
+    const response = await http.get<PrivacySettings>('/users/me/privacy');
+    return response.data;
+  },
+
+  updatePrivacySettings: async (data: UpdatePrivacySettingsRequest): Promise<PrivacySettings> => {
+    const response = await http.patch<PrivacySettings>('/users/me/privacy', data);
+    return response.data;
+  },
+
+  getBlockedUsers: async (): Promise<string[]> => {
+    const response = await http.get<string[]>('/users/blocked');
+    return Array.isArray(response.data) ? response.data : [];
+  },
+
+  blockUser: async (userId: string): Promise<{ message: string }> => {
+    const response = await http.post<{ message: string }>(`/users/${userId}/block`);
+    return response.data;
+  },
+
+  unblockUser: async (userId: string): Promise<{ message: string }> => {
+    const response = await http.delete<{ message: string }>(`/users/${userId}/block`);
+    return response.data;
   },
 };

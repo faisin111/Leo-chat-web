@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AnimatedOutlet } from './AnimatedOutlet';
-import { User, MonitorSmartphone, Shield, Ban, Palette, QrCode } from 'lucide-react';
+import { User, MonitorSmartphone, Shield, Ban, Palette, QrCode, Lock } from 'lucide-react';
 import { useSession } from '@/features/auth';
 import { useSessions } from '@/features/users';
 
@@ -57,6 +57,12 @@ export default function SettingsLayout() {
               icon={<Shield className="w-4 h-4" />}
               label="Security"
               active={location.pathname.startsWith('/app/settings/security')}
+            />
+            <SettingsNavItem
+              to="/app/settings/privacy"
+              icon={<Lock className="w-4 h-4" />}
+              label="Privacy"
+              active={location.pathname.startsWith('/app/settings/privacy')}
             />
             <SettingsNavItem
               to="/app/settings/blocked"

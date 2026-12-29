@@ -11,6 +11,8 @@ export { usePinConversation } from './api/use-pin-conversation';
 export { useArchiveConversation } from './api/use-archive-conversation';
 export { useHideConversation } from './api/use-hide-conversation';
 export { useMessages } from './api/use-messages';
+export { useSearchMessages } from './api/use-search-messages';
+export { useMessageDeliveryStatus } from './api/use-message-delivery';
 export { useSendMessage } from './api/use-send-message';
 export { useDeleteMessage } from './api/use-delete-message';
 export { useEditMessage } from './api/use-edit-message';
@@ -40,6 +42,10 @@ export type {
   MessageReaction,
   MessageReactionUser,
   MessageReply,
+  DeliveryState,
+  MessageDeliveryStatus,
+  MessageSearchParams,
+  MessageSearchPageResponse,
   HideScope,
   HideConversationsRequest,
 } from './api/conversations-api';

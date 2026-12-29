@@ -27,11 +27,19 @@ import {
   Trash2,
   Loader2,
   EyeOff,
+  Ban,
+  UserCheck,
 } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Avatar } from '@/shared/ui/avatar';
-import { useUserById, usePresence } from '@/features/users';
+import {
+  useUserById,
+  usePresence,
+  useBlockedUsers,
+  useBlockUser,
+  useUnblockUser,
+} from '@/features/users';
 import {
   useConversationMembers,
   useRemoveMember,
@@ -92,6 +100,10 @@ export const UserProfileSidebar = ({
   const { hide: hideConversation, isHiding } = useHideConversation();
 
   const targetId = user?.id || userId;
+  const { data: blockedIds = [] } = useBlockedUsers();
+  const blockUser = useBlockUser();
+  const unblockUser = useUnblockUser();
+  const isTargetBlocked = Boolean(targetId && blockedIds.includes(targetId));
 
   const currentMember = members?.find((m) => m.userId === currentUser?.id);
   const currentUserRole = isGroup ? currentMember?.role : undefined;
@@ -553,6 +565,38 @@ export const UserProfileSidebar = ({
                 )}
                 Hide Conversation
               </button>
+
+              {targetId && (
+                <button
+                  type="button"
+                  disabled={blockUser.isPending || unblockUser.isPending}
+                  onClick={() => {
+                    if (isTargetBlocked) {
+                      unblockUser.mutate(targetId);
+                    } else if (
+                      window.confirm(
+                        `Block ${displayName}? Blocked users cannot call you or reach you.`,
+                      )
+                    ) {
+                      blockUser.mutate(targetId);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-center gap-2 p-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                    isTargetBlocked
+                      ? 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                      : 'border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
+                  }`}
+                >
+                  {blockUser.isPending || unblockUser.isPending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isTargetBlocked ? (
+                    <UserCheck className="w-4 h-4" />
+                  ) : (
+                    <Ban className="w-4 h-4" />
+                  )}
+                  {isTargetBlocked ? 'Unblock User' : 'Block User'}
+                </button>
+              )}
 
               <button
                 type="button"

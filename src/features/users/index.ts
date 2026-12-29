@@ -6,6 +6,9 @@ export type {
   ProfileUpdateBody,
   SessionItem,
   UserSessionResponse,
+  PrivacyVisibility,
+  PrivacySettings,
+  UpdatePrivacySettingsRequest,
 } from './api/users-api';
 export { useMe } from './api/use-me';
 export { useUserById } from './api/use-user-by-id';
@@ -16,3 +19,5 @@ export { useSearchUsers } from './api/use-search-users';
 export { usePresence } from './api/use-presence';
 export { useSessions } from './api/use-sessions';
 export { useRevokeSession } from './api/use-revoke-session';
+export { usePrivacySettings, useUpdatePrivacySettings } from './api/use-privacy';
+export { useBlockedUsers, useBlockUser, useUnblockUser } from './api/use-blocks';

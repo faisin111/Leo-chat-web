@@ -2010,6 +2010,9 @@ export const ConversationPage = () => {
                           </span>
                         )}
                         <span className="text-[10px] text-muted-foreground">{time}</span>
+                        {msg.forwarded && !isDeleted && (
+                          <span className="text-[9px] text-muted-foreground italic">Forwarded</span>
+                        )}
                         {isEdited && !isDeleted && (
                           <span className="text-[9px] text-muted-foreground italic">(edited)</span>
                         )}

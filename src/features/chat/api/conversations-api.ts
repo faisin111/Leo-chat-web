@@ -90,6 +90,7 @@ export type Message = {
   conversationId: string;
   senderId?: string | null;
   aiGenerated?: boolean;
+  forwarded?: boolean;
   senderUsername?: string | null;
   senderDisplayName?: string | null;
   seq: number;

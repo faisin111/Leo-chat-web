@@ -88,7 +88,7 @@ export const AiChatArea = ({ onOpenMobileSidebar }: AiChatAreaProps) => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white dark:bg-[#000000] text-zinc-900 dark:text-zinc-100 relative overflow-hidden min-w-0 transition-colors">
+    <div className="flex-1 flex flex-col h-full bg-gradient-to-b from-violet-50/40 via-white to-white dark:from-violet-950/10 dark:via-black dark:to-black text-zinc-900 dark:text-zinc-100 relative overflow-hidden min-w-0 transition-colors">
       {/* Top Header Bar (ChatGPT & Gemini Style) */}
       <header className="h-14 border-b border-zinc-200/80 dark:border-zinc-800/80 px-3 sm:px-5 flex items-center justify-between z-20 bg-white/80 dark:bg-black/80 backdrop-blur-xl shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -113,6 +113,18 @@ export const AiChatArea = ({ onOpenMobileSidebar }: AiChatAreaProps) => {
               <PanelLeft className="w-4 h-4" />
             </button>
           )}
+
+          <div className="hidden sm:flex items-center gap-2 mr-1">
+            <AiRotatingIcon size="sm" />
+            <div className="leading-none">
+              <p className="text-[11px] font-bold tracking-wide text-zinc-950 dark:text-white">
+                Leo AI
+              </p>
+              <p className="mt-1 flex items-center gap-1 text-[9px] text-emerald-600 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Ready to help
+              </p>
+            </div>
+          </div>
 
           {/* ChatGPT Style Model Selector Dropdown in Header */}
           <div className="relative">
